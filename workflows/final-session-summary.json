@@ -1,0 +1,247 @@
+{
+    "name":  "Intervix - Final Session Summary",
+    "nodes":  [
+                  {
+                      "parameters":  {
+
+                                     },
+                      "id":  "c034817a-7b39-46a5-893f-3f2a1c6f0f8b",
+                      "name":  "Execute Workflow Trigger",
+                      "type":  "n8n-nodes-base.executeWorkflowTrigger",
+                      "typeVersion":  1,
+                      "position":  [
+                                       1888,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "\nfunction safeString(v) { return v === undefined || v === null ? \u0027\u0027 : String(v); }\nfunction safeUuid(v) {\n  const t = safeString(v).trim();\n  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) {\n    throw new Error(\u0027Invalid UUID: \u0027 + t);\n  }\n  return t;\n}\n\nconst row = $json || {};\nconst userId = safeUuid(row.user_id);\nconst sessionId = safeUuid(row.session_id);\nconst careerProfileId = safeUuid(row.career_profile_id);\nconst lang = safeString(row.preferred_language).trim() === \u0027en\u0027 ? \u0027en\u0027 : \u0027ru\u0027;\nconst chatId = Number(row.chat_id || 0);\nconst telegramId = Number(row.telegram_id || 0);\nconst profession = safeString(row.profession).trim() || \u0027Unknown\u0027;\nconst level = safeString(row.level).trim() || \u0027Unknown\u0027;\nconst workContext = safeString(row.work_context).trim();\nconst questionCountTarget = Math.trunc(Number(row.question_count_target || 5));\n\nif (!chatId || !telegramId) throw new Error(\u0027chat_id or telegram_id missing\u0027);\n\nreturn [{ json: { user_id: userId, session_id: sessionId, career_profile_id: careerProfileId, lang, chat_id: chatId, telegram_id: telegramId, profession, level, work_context: workContext, question_count_target: questionCountTarget, callback_query_id: safeString(row.callback_query_id) } }];\n"
+                                     },
+                      "id":  "79152e5b-8384-4a48-9024-7055c3b6b810",
+                      "name":  "Validate Input",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2128,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "\nwith session_answers as (\n  select\n    ia.question_number,\n    ia.score,\n    ia.strengths,\n    ia.weaknesses,\n    ia.skill_tags,\n    iq.question_text,\n    iq.question_type,\n    ia.answer_text,\n    ia.feedback_text\n  from public.interview_answers ia\n  join public.interview_questions iq on iq.id = ia.question_id\n  where ia.session_id = \u0027{{ $json.session_id }}\u0027::uuid\n    and ia.user_id = \u0027{{ $json.user_id }}\u0027::uuid\n  order by ia.question_number\n),\nsession_info as (\n  select\n    s.profession_snapshot,\n    s.level_snapshot,\n    s.mode,\n    s.question_count_target,\n    s.session_cost_usd,\n    s.session_input_tokens,\n    s.session_output_tokens,\n    cp.notes as profile_work_context,\n    coalesce(m.strengths,           \u0027[]\u0027::jsonb) as memory_strengths,\n    coalesce(m.weaknesses,          \u0027[]\u0027::jsonb) as memory_weaknesses,\n    coalesce(m.recurring_mistakes,  \u0027[]\u0027::jsonb) as memory_recurring_mistakes,\n    coalesce(m.recommended_topics,  \u0027[]\u0027::jsonb) as memory_recommended_topics,\n    coalesce(m.sessions_analyzed_count, 0)        as sessions_analyzed_count\n  from public.interview_sessions s\n  left join public.career_profiles cp on cp.id = s.career_profile_id\n  left join public.career_profile_memory m\n         on m.career_profile_id = s.career_profile_id\n  where s.id = \u0027{{ $json.session_id }}\u0027::uuid\n  limit 1\n)\nselect\n  (select json_agg(row_to_json(sa) order by sa.question_number)\n     from session_answers sa)          as answers_json,\n  (select avg(score) from session_answers)   as avg_score,\n  (select count(*)   from session_answers)   as answered_count,\n  si.profession_snapshot,\n  si.level_snapshot,\n  si.mode,\n  si.question_count_target,\n  si.session_cost_usd,\n  si.session_input_tokens,\n  si.session_output_tokens,\n  si.profile_work_context,\n  si.memory_strengths,\n  si.memory_weaknesses,\n  si.memory_recurring_mistakes,\n  si.memory_recommended_topics,\n  si.sessions_analyzed_count\nfrom session_info si;\n",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "5f107e66-91e3-4774-9a36-8667e59ad7a5",
+                      "name":  "Postgres: Load Session Data",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       2368,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "\nfunction safeString(v) { return v === undefined || v === null ? \u0027\u0027 : String(v); }\nfunction asArray(v) {\n  if (Array.isArray(v)) return v;\n  if (typeof v === \u0027string\u0027 \u0026\u0026 v.trim()) { try { const p = JSON.parse(v); return Array.isArray(p) ? p : [v]; } catch { return [v]; } }\n  return [];\n}\n\nconst input = $(\u0027Validate Input\u0027).first().json;\nconst dbRow = $json || {};\nconst lang = input.lang;\nconst profession = input.profession;\nconst level = input.level;\nconst workContext = safeString(input.work_context || dbRow.profile_work_context).trim();\n\nconst answersRaw = dbRow.answers_json;\nconst answers = Array.isArray(answersRaw) ? answersRaw : (typeof answersRaw === \u0027string\u0027 ? JSON.parse(answersRaw || \u0027[]\u0027) : []);\nconst avgScore = Math.round(Number(dbRow.avg_score || 0));\nconst answeredCount = Number(dbRow.answered_count || 0);\nconst memoryStrengths = asArray(dbRow.memory_strengths);\nconst memoryWeaknesses = asArray(dbRow.memory_weaknesses);\nconst memoryRecurringMistakes = asArray(dbRow.memory_recurring_mistakes);\n\nconst answersText = answers.map((a, i) =\u003e {\n  const score = Math.round(Number(a.score || 0));\n  const strengths = asArray(a.strengths).slice(0, 2).join(\u0027; \u0027);\n  const weaknesses = asArray(a.weaknesses).slice(0, 2).join(\u0027; \u0027);\n  return `Q${i+1} [${a.question_type || \u0027technical\u0027}] score=${score}/100\\nQuestion: ${safeString(a.question_text).slice(0, 200)}\\nAnswer: ${safeString(a.answer_text).slice(0, 300)}\\nStrengths: ${strengths}\\nWeaknesses: ${weaknesses}`;\n}).join(\u0027\\n\\n\u0027);\n\nconst interviewLang = lang === \u0027en\u0027 ? \u0027English\u0027 : \u0027Russian\u0027;\n\nconst systemPrompt = [\n  \u0027You are Intervix, an expert AI interview coach.\u0027,\n  `Generate a final session summary in ${interviewLang}.`,\n  \u0027You will receive answers from a completed interview session.\u0027,\n  \u0027Respond ONLY with a valid JSON object. No markdown, no extra text.\u0027,\n  \u0027\u0027,\n  \u0027Required JSON structure:\u0027,\n  \u0027{\u0027,\n  \u0027  \"final_score\": \u003cinteger 0-100, weighted average\u003e,\u0027,\n  \u0027  \"score_label\": \u003c\"excellent\"|\"good\"|\"average\"|\"needs_work\"|\"poor\"\u003e,\u0027,\n  \u0027  \"summary_text\": \u003c2-3 sentence overall assessment in interview language\u003e,\u0027,\n  \u0027  \"top_strengths\": [\u003carray of 2-3 strings, specific observed strengths\u003e],\u0027,\n  \u0027  \"top_weaknesses\": [\u003carray of 2-3 strings, specific areas to improve\u003e],\u0027,\n  \u0027  \"recommendations\": [\u003carray of 3-4 actionable specific recommendations\u003e],\u0027,\n  \u0027  \"updated_memory\": {\u0027,\n  \u0027    \"strengths\": [\u003cmerged+updated strengths array, max 5 items\u003e],\u0027,\n  \u0027    \"weaknesses\": [\u003cmerged+updated weaknesses array, max 5 items\u003e],\u0027,\n  \u0027    \"recurring_mistakes\": [\u003cpatterns seen across sessions, max 5 items\u003e],\u0027,\n  \u0027    \"recommended_topics\": [\u003ctopics to study next, max 5 items\u003e],\u0027,\n  \u0027    \"progress_summary\": \u003c1-2 sentence progress description\u003e\u0027,\n  \u0027  }\u0027,\n  \u0027}\u0027\n].join(\u0027\\n\u0027);\n\nconst userPrompt = [\n  `Profession: ${profession}`,\n  `Level: ${level}`,\n  `Work context / previous tasks: ${workContext || \u0027not provided\u0027}`,\n  `Session score average: ${avgScore}/100`,\n  `Questions answered: ${answeredCount}`,\n  \u0027\u0027,\n  \u0027Previous memory context:\u0027,\n  `Strengths: ${memoryStrengths.join(\u0027; \u0027) || \u0027none yet\u0027}`,\n  `Weaknesses: ${memoryWeaknesses.join(\u0027; \u0027) || \u0027none yet\u0027}`,\n  `Recurring mistakes: ${memoryRecurringMistakes.join(\u0027; \u0027) || \u0027none yet\u0027}`,\n  \u0027\u0027,\n  \u0027Session answers:\u0027,\n  answersText\n].join(\u0027\\n\u0027);\n\nreturn [{\n  json: {\n    ...input,\n    db_row: dbRow,\n    avg_score: avgScore,\n    answered_count: answeredCount,\n    openrouter_body: {\n      model: \u0027google/gemini-2.5-flash-lite\u0027,\n      max_tokens: 1500,\n      messages: [\n        { role: \u0027system\u0027, content: systemPrompt },\n        { role: \u0027user\u0027, content: userPrompt }\n      ]\n    }\n  }\n}];\n"
+                                     },
+                      "id":  "9d536f0b-8f76-4f16-8586-154948c19d6a",
+                      "name":  "Build Summary Prompt",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2608,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "method":  "POST",
+                                         "url":  "https://openrouter.ai/api/v1/chat/completions",
+                                         "authentication":  "predefinedCredentialType",
+                                         "nodeCredentialType":  "openRouterApi",
+                                         "sendHeaders":  true,
+                                         "headerParameters":  {
+                                                                  "parameters":  [
+                                                                                     {
+                                                                                         "name":  "HTTP-Referer",
+                                                                                         "value":  "https://YOUR_HOST/intervix_bot"
+                                                                                     },
+                                                                                     {
+                                                                                         "name":  "X-Title",
+                                                                                         "value":  "Intervix"
+                                                                                     }
+                                                                                 ]
+                                                              },
+                                         "sendBody":  true,
+                                         "specifyBody":  "json",
+                                         "jsonBody":  "={{ $json.openrouter_body }}",
+                                         "options":  {
+                                                         "timeout":  30000
+                                                     }
+                                     },
+                      "id":  "2a8c30d4-b083-4d1c-8947-fc9b1066e11e",
+                      "name":  "OpenRouter: Generate Summary",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.2,
+                      "position":  [
+                                       2848,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "function safeString(v) { return v === undefined || v === null ? \u0027\u0027 : String(v); }\nfunction sqlText(value) {\n  if (value === undefined || value === null) return \u0027null\u0027;\n  const text = String(value);\n  return \"\u0027\" + text.replace(/\u0027/g, \"\u0027\u0027\") + \"\u0027\";\n}\nfunction sqlJson(value) {\n  const json = typeof value === \u0027string\u0027 ? value : JSON.stringify(value ?? []);\n  const safe = json \u0026\u0026 json !== \u0027undefined\u0027 ? json : \u0027[]\u0027;\n  return \"\u0027\" + safe.replace(/\u0027/g, \"\u0027\u0027\") + \"\u0027::jsonb\";\n}\nfunction sqlNumber(value) {\n  const number = Number(value);\n  return Number.isFinite(number) ? String(number) : \u00270\u0027;\n}\nfunction sqlInteger(value) {\n  const number = Number(value);\n  return Number.isFinite(number) ? String(Math.trunc(number)) : \u00270\u0027;\n}\nfunction sqlUuid(value) {\n  const text = safeString(value).trim();\n  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) {\n    throw new Error(\u0027Invalid UUID in final summary workflow: \u0027 + text);\n  }\n  return \"\u0027\" + text.replace(/\u0027/g, \"\u0027\u0027\") + \"\u0027::uuid\";\n}\nfunction asArray(v) {\n  if (Array.isArray(v)) return v.map(x =\u003e safeString(x).trim()).filter(Boolean);\n  if (typeof v === \u0027string\u0027 \u0026\u0026 v.trim()) return [v.trim()];\n  return [];\n}\nfunction clamp(v, min, max) { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : min; }\nfunction tryParse(text) {\n  try { return JSON.parse(text.replace(/^```json\\s*/i,\u0027\u0027).replace(/^```\\s*/i,\u0027\u0027).replace(/```$/i,\u0027\u0027).trim()); }\n  catch { return null; }\n}\n\nconst prepared = $(\u0027Build Summary Prompt\u0027).first().json;\nconst response = $json || {};\nconst lang = prepared.lang;\n\nconst content = safeString(response.choices?.[0]?.message?.content).trim();\nconst parsed = tryParse(content) || {};\n\nconst usage = response.usage || {};\nconst inputTokens = Number(usage.prompt_tokens || usage.input_tokens || 0);\nconst outputTokens = Number(usage.completion_tokens || usage.output_tokens || 0);\nconst costUsd = Number(usage.cost || usage.total_cost || 0);\nconst costKgs = Math.round(costUsd * 87.5 * 10000) / 10000;\nconst modelName = safeString(response.model || \u0027anthropic/claude-haiku-4.5\u0027);\nconst requestId = safeString(response.id || \u0027\u0027).trim() || `local-summary-${Date.now()}`;\nconst aiFailed = !content || !parsed.summary_text;\n\nlet finalScore = clamp(parsed.final_score || prepared.avg_score, 0, 100);\nlet scoreLabel = safeString(parsed.score_label || \u0027average\u0027).trim();\nconst allowedLabels = new Set([\u0027excellent\u0027,\u0027good\u0027,\u0027average\u0027,\u0027needs_work\u0027,\u0027poor\u0027]);\nif (!allowedLabels.has(scoreLabel)) scoreLabel = \u0027average\u0027;\n\nlet summaryText = safeString(parsed.summary_text).trim();\nlet topStrengths = asArray(parsed.top_strengths).slice(0, 3);\nlet topWeaknesses = asArray(parsed.top_weaknesses).slice(0, 3);\nlet recommendations = asArray(parsed.recommendations).slice(0, 4);\nconst updatedMemory = parsed.updated_memory || {};\nlet memStrengths = asArray(updatedMemory.strengths).slice(0, 5);\nlet memWeaknesses = asArray(updatedMemory.weaknesses).slice(0, 5);\nlet memRecurringMistakes = asArray(updatedMemory.recurring_mistakes).slice(0, 5);\nlet memRecommendedTopics = asArray(updatedMemory.recommended_topics).slice(0, 5);\nlet memProgressSummary = safeString(updatedMemory.progress_summary).trim();\n\nif (aiFailed) {\n  summaryText = lang === \u0027en\u0027\n    ? `Session completed with ${prepared.answered_count} questions. Average score: ${finalScore}/100.`\n    : `Сессия завершена, отвечено на ${prepared.answered_count} вопросов. Средний балл: ${finalScore}/100.`;\n  topStrengths = lang === \u0027en\u0027 ? [\u0027Session completed\u0027] : [\u0027Сессия завершена\u0027];\n  topWeaknesses = lang === \u0027en\u0027 ? [\u0027Review answers manually\u0027] : [\u0027Проверь ответы вручную\u0027];\n  recommendations = lang === \u0027en\u0027 ? [\u0027Practice more sessions to get detailed feedback\u0027] : [\u0027Пройди ещё сессии для подробной обратной связи\u0027];\n}\n\nconst scoreEmoji = finalScore \u003e= 80 ? \u0027🟢\u0027 : finalScore \u003e= 60 ? \u0027🟡\u0027 : finalScore \u003e= 35 ? \u0027🟠\u0027 : \u0027🔴\u0027;\nconst labelMap = {\n  excellent:   lang === \u0027en\u0027 ? \u0027Excellent\u0027   : \u0027Отлично\u0027,\n  good:        lang === \u0027en\u0027 ? \u0027Good\u0027        : \u0027Хорошо\u0027,\n  average:     lang === \u0027en\u0027 ? \u0027Average\u0027     : \u0027Средне\u0027,\n  needs_work:  lang === \u0027en\u0027 ? \u0027Needs work\u0027  : \u0027Нужна работа\u0027,\n  poor:        lang === \u0027en\u0027 ? \u0027Poor\u0027        : \u0027Слабо\u0027\n};\nconst labelText = labelMap[scoreLabel] || scoreLabel;\n\nconst NL = \u0027\\n\u0027;\nconst SEP = \u0027\\n\\n\u0027;\n\nconst strengthsLines = topStrengths.map(s =\u003e \u0027• \u0027 + s).join(NL);\nconst weaknessLines  = topWeaknesses.map(w =\u003e \u0027• \u0027 + w).join(NL);\nconst recLines       = recommendations.map((r, i) =\u003e `${i + 1}. ${r}`).join(NL);\n\nconst userMessage = [\n  `🏁 ${lang === \u0027en\u0027 ? \u0027Interview Complete\u0027 : \u0027Интервью завершено\u0027}!`,\n  `${scoreEmoji} ${lang === \u0027en\u0027 ? \u0027Final Score\u0027 : \u0027Итоговый балл\u0027}: ${finalScore}/100 — ${labelText}`,\n  summaryText,\n  `💪 ${lang === \u0027en\u0027 ? \u0027Strengths\u0027 : \u0027Сильные стороны\u0027}:\\n${strengthsLines}`,\n  `🎯 ${lang === \u0027en\u0027 ? \u0027Areas to Improve\u0027 : \u0027Зоны роста\u0027}:\\n${weaknessLines}`,\n  `📚 ${lang === \u0027en\u0027 ? \u0027Recommendations\u0027 : \u0027Рекомендации\u0027}:\\n${recLines}`,\n  `${lang === \u0027en\u0027 ? \u0027A new session will help reinforce these skills.\u0027 : \u0027Следующая сессия поможет закрепить эти темы.\u0027}`\n].join(SEP);\n\n// Pre-serialize arrays to JSON strings — required for safe SQL interpolation\nconst recommendationsJson  = JSON.stringify(Array.isArray(recommendations)     ? recommendations     : []);\nconst memStrengthsJson     = JSON.stringify(Array.isArray(memStrengths)         ? memStrengths         : []);\nconst memWeaknessesJson    = JSON.stringify(Array.isArray(memWeaknesses)        ? memWeaknesses        : []);\nconst memRecurringJson     = JSON.stringify(Array.isArray(memRecurringMistakes) ? memRecurringMistakes : []);\nconst memTopicsJson        = JSON.stringify(Array.isArray(memRecommendedTopics) ? memRecommendedTopics : []);\nconst aiFailedInt          = aiFailed ? 1 : 0;\n\nconst saveSummaryQuery = `\nwith finished as (\n  select * from public.finish_interview_session(\n    ${sqlUuid(prepared.user_id)},\n    ${sqlUuid(prepared.session_id)},\n    ${sqlNumber(finalScore)}::numeric,\n    ${sqlText(summaryText)}::text,\n    ${sqlJson(recommendations)}::jsonb,\n    \u0027{}\u0027::jsonb\n  )\n),\nupserted_memory as (\n  insert into public.career_profile_memory (\n    user_id,\n    career_profile_id,\n    status,\n    target_role,\n    target_level,\n    strengths,\n    weaknesses,\n    recurring_mistakes,\n    recommended_topics,\n    progress_summary,\n    sessions_analyzed_count,\n    last_session_id,\n    updated_at\n  )\n  values (\n    ${sqlUuid(prepared.user_id)},\n    ${sqlUuid(prepared.career_profile_id)},\n    \u0027active\u0027,\n    ${sqlText(prepared.profession || \u0027Unknown\u0027)}::text,\n    ${sqlText(prepared.level || \u0027Unknown\u0027)}::text,\n    ${sqlJson(memStrengths)}::jsonb,\n    ${sqlJson(memWeaknesses)}::jsonb,\n    ${sqlJson(memRecurringMistakes)}::jsonb,\n    ${sqlJson(memRecommendedTopics)}::jsonb,\n    ${sqlText(memProgressSummary)}::text,\n    1,\n    ${sqlUuid(prepared.session_id)},\n    now()\n  )\n  on conflict (career_profile_id) do update set\n    target_role             = excluded.target_role,\n    target_level            = excluded.target_level,\n    strengths               = excluded.strengths,\n    weaknesses              = excluded.weaknesses,\n    recurring_mistakes      = excluded.recurring_mistakes,\n    recommended_topics      = excluded.recommended_topics,\n    progress_summary        = excluded.progress_summary,\n    sessions_analyzed_count = public.career_profile_memory.sessions_analyzed_count + 1,\n    last_session_id         = excluded.last_session_id,\n    updated_at              = now()\n  returning career_profile_id\n)\nselect\n  (select session_id        from finished        limit 1) as finished_session_id,\n  (select career_profile_id from upserted_memory limit 1) as memory_updated_for;\n`;\n\nconst logSummaryUsageQuery = `\nselect public.log_ai_usage(\n  p_user_id           =\u003e ${sqlUuid(prepared.user_id)},\n  p_career_profile_id =\u003e ${sqlUuid(prepared.career_profile_id)},\n  p_session_id        =\u003e ${sqlUuid(prepared.session_id)},\n  p_document_id       =\u003e null::uuid,\n  p_feature           =\u003e \u0027final_summary\u0027,\n  p_provider          =\u003e \u0027openrouter\u0027,\n  p_model             =\u003e ${sqlText(modelName)}::text,\n  p_input_tokens      =\u003e ${sqlInteger(inputTokens)}::integer,\n  p_output_tokens     =\u003e ${sqlInteger(outputTokens)}::integer,\n  p_cost_usd          =\u003e ${sqlNumber(costUsd)}::numeric,\n  p_cost_kgs          =\u003e ${sqlNumber(costKgs)}::numeric,\n  p_cost_is_estimated =\u003e false,\n  p_request_status    =\u003e case when ${aiFailedInt} = 1 then \u0027failed\u0027::text else \u0027success\u0027::text end,\n  p_request_id        =\u003e ${sqlText(requestId)}::text,\n  p_raw_usage_json    =\u003e \u0027{}\u0027::jsonb,\n  p_raw_request_json  =\u003e \u0027{}\u0027::jsonb,\n  p_raw_response_json =\u003e \u0027{}\u0027::jsonb,\n  p_error_json        =\u003e \u0027{}\u0027::jsonb\n) as usage_id;\n`;\n\nreturn [{\n  json: {\n    ...prepared,\n    ai_failed: aiFailed,\n    ai_failed_int: aiFailedInt,\n    final_score: finalScore,\n    score_label: scoreLabel,\n    summary_text: summaryText,\n    top_strengths: topStrengths,\n    top_weaknesses: topWeaknesses,\n    recommendations: recommendations,\n    recommendations_json: recommendationsJson,\n    mem_strengths: memStrengths,\n    mem_weaknesses: memWeaknesses,\n    mem_recurring_mistakes: memRecurringMistakes,\n    mem_recommended_topics: memRecommendedTopics,\n    mem_progress_summary: memProgressSummary,\n    mem_strengths_json: memStrengthsJson,\n    mem_weaknesses_json: memWeaknessesJson,\n    mem_recurring_mistakes_json: memRecurringJson,\n    mem_recommended_topics_json: memTopicsJson,\n    user_message: userMessage,\n    ai_input_tokens: inputTokens,\n    ai_output_tokens: outputTokens,\n    ai_cost_usd: costUsd,\n    ai_cost_kgs: costKgs,\n    ai_model: modelName,\n    ai_request_id: requestId,\n    save_summary_query: saveSummaryQuery,\n    log_summary_usage_query: logSummaryUsageQuery\n  }\n}];\n"
+                                     },
+                      "id":  "d6d48394-4f27-470c-9c93-694b71202c6d",
+                      "name":  "Parse Summary",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       3088,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "{{ $json.save_summary_query }}",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "c43ccb12-02fa-4ee0-9d40-0f96ece5c882",
+                      "name":  "Postgres: Save Summary",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       3328,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "{{ $(\u0027Parse Summary\u0027).first().json.log_summary_usage_query }}",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "4a6afda3-d27e-47f9-ae6c-c3030cfb9676",
+                      "name":  "Postgres: Log Summary Usage",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.6,
+                      "position":  [
+                                       3520,
+                                       -48
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "chatId":  "={{ $(\u0027Parse Summary\u0027).first().json.chat_id }}",
+                                         "text":  "={{ (() =\u003e { const raw = String($(\u0027Parse Summary\u0027).first().json.user_message || \u0027Intervix\u0027); const clipped = raw.length \u003e 3800 ? raw.slice(0, 3800).trimEnd() + \u0027\\n\\n…\u0027 : raw; return clipped.replace(/\u0026/g, \u0027\u0026amp;\u0027).replace(/\u003c/g, \u0027\u0026lt;\u0027).replace(/\u003e/g, \u0027\u0026gt;\u0027); })() }}",
+                                         "additionalFields":  {
+                                                                  "parse_mode":  "HTML",
+                                                                  "appendAttribution":  false
+                                                              }
+                                     },
+                      "id":  "1a96062e-98a9-4bfa-9eae-3a30254cafb9",
+                      "name":  "Telegram: Send Final Summary",
+                      "type":  "n8n-nodes-base.telegram",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       3728,
+                                       -48
+                                   ],
+                      "webhookId":  "YOUR_WEBHOOKID"
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "\nconst parsed = $(\u0027Parse Summary\u0027).first().json;\nconst saved = $(\u0027Postgres: Save Summary\u0027).first().json;\nreturn [{\n  json: {\n    success: true,\n    session_id: parsed.session_id,\n    final_score: parsed.final_score,\n    finished_session_id: saved.finished_session_id,\n    memory_updated: !!saved.memory_updated_for\n  }\n}];\n"
+                                     },
+                      "id":  "9ced7477-874c-47a0-a07e-c644b58026d9",
+                      "name":  "Return Result",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       3952,
+                                       -48
+                                   ]
+                  }
+              ],
+    "connections":  {
+                        "Execute Workflow Trigger":  {
+                                                         "main":  {
+                                                                      "node":  "Validate Input",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                     },
+                        "Validate Input":  {
+                                               "main":  {
+                                                            "node":  "Postgres: Load Session Data",
+                                                            "type":  "main",
+                                                            "index":  0
+                                                        }
+                                           },
+                        "Postgres: Load Session Data":  {
+                                                            "main":  {
+                                                                         "node":  "Build Summary Prompt",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                        },
+                        "Build Summary Prompt":  {
+                                                     "main":  {
+                                                                  "node":  "OpenRouter: Generate Summary",
+                                                                  "type":  "main",
+                                                                  "index":  0
+                                                              }
+                                                 },
+                        "OpenRouter: Generate Summary":  {
+                                                             "main":  {
+                                                                          "node":  "Parse Summary",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                         },
+                        "Parse Summary":  {
+                                              "main":  {
+                                                           "node":  "Postgres: Save Summary",
+                                                           "type":  "main",
+                                                           "index":  0
+                                                       }
+                                          },
+                        "Postgres: Save Summary":  {
+                                                       "main":  {
+                                                                    "node":  "Postgres: Log Summary Usage",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                   },
+                        "Telegram: Send Final Summary":  {
+                                                             "main":  {
+                                                                          "node":  "Return Result",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                         },
+                        "Postgres: Log Summary Usage":  {
+                                                            "main":  {
+                                                                         "node":  "Telegram: Send Final Summary",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                        }
+                    },
+    "active":  false,
+    "settings":  {
+                     "executionOrder":  "v1",
+                     "binaryMode":  "separate",
+                     "availableInMCP":  false
+                 },
+    "nodeGroups":  null
+}

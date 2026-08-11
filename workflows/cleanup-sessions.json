@@ -1,0 +1,79 @@
+{
+    "name":  "Intervix - Cleanup Sessions",
+    "nodes":  [
+                  {
+                      "parameters":  {
+                                         "rule":  {
+                                                      "interval":  {
+                                                                       "field":  "hours"
+                                                                   }
+                                                  }
+                                     },
+                      "id":  "37625334-2b3c-4180-a3f0-2fb615bd18d7",
+                      "name":  "Schedule: Every Hour",
+                      "type":  "n8n-nodes-base.scheduleTrigger",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       0,
+                                       0
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "\nwith stale_drafts as (\n  update public.interview_sessions s\n  set\n    status = \u0027abandoned\u0027,\n    updated_at = now()\n  where s.status = \u0027draft\u0027\n    and s.created_at \u003c now() - interval \u002724 hours\u0027\n  returning s.id, s.user_id, s.billing_status, \u0027draft\u0027::text as was_status, \u0027expired_draft_24h\u0027::text as reason\n),\nstale_in_progress as (\n  update public.interview_sessions s\n  set\n    status = \u0027abandoned\u0027,\n    updated_at = now()\n  where s.status = \u0027in_progress\u0027\n    and s.updated_at \u003c now() - interval \u00277 days\u0027\n  returning s.id, s.user_id, s.billing_status, \u0027in_progress\u0027::text as was_status, \u0027expired_in_progress_7d\u0027::text as reason\n),\nall_abandoned as (\n  select * from stale_drafts\n  union all\n  select * from stale_in_progress\n),\nreset_states as (\n  update public.user_states us\n  set\n    state = \u0027main_menu\u0027,\n    current_session_id = null,\n    expected_input_type = \u0027command\u0027,\n    state_payload = \u0027{}\u0027::jsonb,\n    updated_at = now()\n  where us.current_session_id in (select id from all_abandoned)\n  returning us.user_id\n),\nlogged_events as (\n  insert into public.system_events (event_type, data_json, created_at)\n  select\n    \u0027session_expired\u0027,\n    jsonb_build_object(\n      \u0027session_id\u0027, id,\n      \u0027user_id\u0027, user_id,\n      \u0027billing_status\u0027, billing_status,\n      \u0027was_status\u0027, was_status,\n      \u0027reason\u0027, reason,\n      \u0027stored_status\u0027, \u0027abandoned\u0027,\n      \u0027expired_at\u0027, now()\n    ),\n    now()\n  from all_abandoned\n  returning id\n)\nselect\n  (select count(*) from all_abandoned) as sessions_abandoned,\n  (select count(*) from all_abandoned where billing_status = \u0027not_charged\u0027) as not_charged_abandoned,\n  (select count(*) from all_abandoned where billing_status != \u0027not_charged\u0027) as charged_abandoned,\n  (select count(*) from reset_states) as states_reset,\n  (select count(*) from logged_events) as events_logged;\n",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "82531e11-f75e-47c1-83e2-bb7984631fd0",
+                      "name":  "Postgres: Abandon Stale Sessions",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       240,
+                                       0
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "\ninsert into public.system_events (event_type, data_json, created_at)\nvalues (\n  \u0027cleanup_run\u0027,\n  jsonb_build_object(\n    \u0027sessions_abandoned\u0027, {{ $json.sessions_abandoned }},\n    \u0027not_charged_abandoned\u0027, {{ $json.not_charged_abandoned }},\n    \u0027charged_abandoned\u0027, {{ $json.charged_abandoned }},\n    \u0027states_reset\u0027, {{ $json.states_reset }},\n    \u0027run_at\u0027, now()\n  ),\n  now()\n)\nreturning id;\n",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "ec5a1509-07e4-4021-9480-7a24dce48724",
+                      "name":  "Postgres: Log Cleanup Run",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       480,
+                                       0
+                                   ]
+                  }
+              ],
+    "connections":  {
+                        "Schedule: Every Hour":  {
+                                                     "main":  {
+                                                                  "node":  "Postgres: Abandon Stale Sessions",
+                                                                  "type":  "main",
+                                                                  "index":  0
+                                                              }
+                                                 },
+                        "Postgres: Abandon Stale Sessions":  {
+                                                                 "main":  {
+                                                                              "node":  "Postgres: Log Cleanup Run",
+                                                                              "type":  "main",
+                                                                              "index":  0
+                                                                          }
+                                                             }
+                    },
+    "active":  false,
+    "settings":  {
+                     "executionOrder":  "v1",
+                     "binaryMode":  "separate",
+                     "availableInMCP":  false
+                 },
+    "nodeGroups":  null
+}
